@@ -32,15 +32,16 @@ PAGE = r"""<!DOCTYPE html>
 <style>
   :root { color-scheme: light; --ink:#1c2430; --muted:#5c6b7a; --line:#d5dde6; --paper:#f4f7fa; --accent:#0f6e6e; }
   * { box-sizing: border-box; }
-  body { margin: 0; font: 15px/1.45 "Microsoft YaHei", sans-serif; color: var(--ink); background: var(--paper); }
+  html, body { height: 100%; }
+  body { margin: 0; font: 15px/1.45 "Microsoft YaHei", sans-serif; color: var(--ink); background: var(--paper); display: flex; flex-direction: column; }
   header { display: flex; justify-content: space-between; gap: 16px; align-items: end; padding: 16px 20px 8px; }
   h1 { font-size: 20px; margin: 0 0 4px; font-weight: 650; }
   p { margin: 0; color: var(--muted); }
   .delta { font-variant-numeric: tabular-nums; text-align: right; }
   .delta b { display: block; font-size: 28px; color: var(--accent); }
-  main { display: grid; grid-template-columns: 1fr 280px; gap: 14px; padding: 8px 20px 20px; }
-  canvas { width: 100%; background: white; border: 1px solid var(--line); border-radius: 8px; }
-  .views { display: grid; gap: 10px; }
+  main { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 300px; gap: 14px; padding: 8px 20px 20px; }
+  canvas { width: 100%; height: 100%; background: white; border: 1px solid var(--line); border-radius: 8px; touch-action: none; }
+  .views { min-height: 420px; }
   .panel { background: white; border: 1px solid var(--line); border-radius: 8px; padding: 12px; display: grid; gap: 10px; align-content: start; }
   .stick { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
   button, input { font: inherit; }
@@ -59,14 +60,13 @@ PAGE = r"""<!DOCTYPE html>
 <header>
   <div>
     <h1>雷达避让示教</h1>
-    <p>网页上的方向键就是操纵。不接遥控器。起点和终点各记各的高度。</p>
+    <p>网页上的方向键就是操纵。拖动三维画面可以转视角。不接遥控器。</p>
   </div>
   <div class="delta">高度差<b id="delta">—</b></div>
 </header>
 <main>
   <div class="views">
-    <canvas id="top" width="760" height="420"></canvas>
-    <canvas id="side" width="760" height="240"></canvas>
+    <canvas id="view" width="960" height="640"></canvas>
   </div>
   <section class="panel">
     <div class="stick" id="stick">
@@ -79,6 +79,15 @@ PAGE = r"""<!DOCTYPE html>
       <button id="auto" class="primary">自动飞向终点</button>
       <button id="stopauto">停止自动</button>
     </div>
+    <div class="row">
+      <button id="add-low">加矮柱</button>
+      <button id="add-tall">加高柱</button>
+    </div>
+    <div class="row">
+      <button id="add-one">随机加一个</button>
+      <button id="add-many" class="primary">随机加一批</button>
+    </div>
+    <button id="clear-obs">清空障碍物</button>
     <div class="row">
       <button id="mark-start">记当前为起点</button>
       <button id="mark-goal">记当前为终点</button>
@@ -152,6 +161,17 @@ document.getElementById("save").onclick = async () => {
   const s = await post("/api/save");
   say("已保存。起点 " + s.start_z.toFixed(2) + " m，终点 " + s.goal_z.toFixed(2) + " m，高差 " + s.height_delta.toFixed(2) + " m");
 };
+async function obstacles(body) {
+  const before = state ? state.obstacles.length : 0;
+  const s = await post("/api/obstacles", body);
+  const n = s.obstacles.length;
+  say(body.op === "clear" ? "障碍物已清空" : (n > before ? "现在有 " + n + " 个障碍" : "附近太挤，没放进去"));
+}
+document.getElementById("add-low").onclick = () => obstacles({op:"add", kind:"low"});
+document.getElementById("add-tall").onclick = () => obstacles({op:"add", kind:"tall"});
+document.getElementById("add-one").onclick = () => obstacles({op:"random", count:1});
+document.getElementById("add-many").onclick = () => obstacles({op:"random", count:4});
+document.getElementById("clear-obs").onclick = () => obstacles({op:"clear"});
 
 setInterval(() => { fetch("/api/stick", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(stick)}); }, 80);
 setInterval(async () => {
@@ -164,82 +184,173 @@ setInterval(async () => {
   draw();
 }, 80);
 
-function mapX(x, w) { return (x + 0.7) / 4.2 * w; }
-function mapY(y, h) { return h - (y + 1.7) / 3.4 * h; }
-function mapZ(z, h) { return h - (z / 2.5) * h; }
+const view = document.getElementById("view");
+let camYaw = 0.85, camPitch = 0.62, camDist = 6.4;
+view.addEventListener("pointerdown", (e) => { view.setPointerCapture(e.pointerId); view.dataset.drag = e.clientX + "," + e.clientY; });
+view.addEventListener("pointermove", (e) => {
+  if (!view.dataset.drag) return;
+  const [x, y] = view.dataset.drag.split(",").map(Number);
+  camYaw -= (e.clientX - x) * 0.008;
+  camPitch = Math.min(1.25, Math.max(0.18, camPitch - (e.clientY - y) * 0.006));
+  view.dataset.drag = e.clientX + "," + e.clientY;
+});
+view.addEventListener("pointerup", () => { delete view.dataset.drag; });
+view.addEventListener("wheel", (e) => { e.preventDefault(); camDist = Math.min(12, Math.max(2.4, camDist + Math.sign(e.deltaY) * 0.35)); }, {passive:false});
+
+function fitView() {
+  const box = view.getBoundingClientRect();
+  const ratio = window.devicePixelRatio || 1;
+  const w = Math.max(640, Math.floor(box.width * ratio));
+  const h = Math.max(420, Math.floor(box.height * ratio));
+  if (view.width !== w) view.width = w;
+  if (view.height !== h) view.height = h;
+}
+window.addEventListener("resize", fitView);
+fitView();
+
+function sub(a, b) { return [a[0] - b[0], a[1] - b[1], a[2] - b[2]]; }
+function dot(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+function cross(a, b) { return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; }
+function norm(a) { const n = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / n, a[1] / n, a[2] / n]; }
+function mulR(R, v) {
+  return [
+    R[0][0] * v[0] + R[0][1] * v[1] + R[0][2] * v[2],
+    R[1][0] * v[0] + R[1][1] * v[1] + R[1][2] * v[2],
+    R[2][0] * v[0] + R[2][1] * v[1] + R[2][2] * v[2],
+  ];
+}
+function quatR(q) {
+  const w = q[0], x = q[1], y = q[2], z = q[3];
+  return [
+    [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+    [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+    [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)],
+  ];
+}
+function camera() {
+  const cp = Math.cos(camPitch), sp = Math.sin(camPitch);
+  const cy = Math.cos(camYaw), sy = Math.sin(camYaw);
+  const look = [1.35, 0.05, 0.75];
+  const eye = [look[0] + camDist * cp * cy, look[1] + camDist * cp * sy, look[2] + camDist * sp];
+  const forward = norm(sub(look, eye));
+  const right = norm(cross(forward, [0, 0, 1]));
+  const up = cross(right, forward);
+  return {eye, forward, right, up, look};
+}
+function project(w, cam) {
+  const fromEye = sub(w, cam.eye);
+  const depth = dot(fromEye, cam.forward);
+  if (depth < 0.15) return null;
+  const f = view.height * 0.72;
+  return [view.width / 2 + dot(fromEye, cam.right) / depth * f, view.height / 2 - dot(fromEye, cam.up) / depth * f, depth];
+}
 
 function draw() {
   if (!state) return;
-  const top = document.getElementById("top");
-  const side = document.getElementById("side");
-  const a = top.getContext("2d");
-  const b = side.getContext("2d");
-  a.clearRect(0, 0, top.width, top.height);
-  b.clearRect(0, 0, side.width, side.height);
-  a.strokeStyle = "#e6edf3";
-  for (let x = 0; x <= 3; x++) { a.beginPath(); a.moveTo(mapX(x, top.width), 0); a.lineTo(mapX(x, top.width), top.height); a.stroke(); }
-  for (let y = -1; y <= 1; y++) { a.beginPath(); a.moveTo(0, mapY(y, top.height)); a.lineTo(top.width, mapY(y, top.height)); a.stroke(); }
-  b.strokeStyle = "#e6edf3";
-  for (let z = 0; z <= 2; z += 0.5) { b.beginPath(); b.moveTo(0, mapZ(z, side.height)); b.lineTo(side.width, mapZ(z, side.height)); b.stroke(); }
-
-  for (const o of state.obstacles) {
-    a.fillStyle = "rgba(80,96,112,0.18)";
-    a.beginPath();
-    a.arc(mapX(o.x, top.width), mapY(o.y, top.height), o.r / 4.2 * top.width, 0, 7);
-    a.fill();
-    b.fillStyle = "rgba(80,96,112,0.22)";
-    const x0 = mapX(o.x - o.r, side.width), x1 = mapX(o.x + o.r, side.width);
-    b.fillRect(x0, mapZ(o.z1, side.height), x1 - x0, mapZ(o.z0, side.height) - mapZ(o.z1, side.height));
-  }
+  fitView();
+  const ctx = view.getContext("2d");
+  const cam = camera();
+  ctx.clearRect(0, 0, view.width, view.height);
+  ctx.fillStyle = "#f7fafc";
+  ctx.fillRect(0, 0, view.width, view.height);
+  const items = [];
+  const line = (a, b, color, width) => {
+    const pa = project(a, cam), pb = project(b, cam);
+    if (!pa || !pb) return;
+    items.push({z: (pa[2] + pb[2]) / 2, draw() {
+      ctx.strokeStyle = color; ctx.lineWidth = width; ctx.beginPath(); ctx.moveTo(pa[0], pa[1]); ctx.lineTo(pb[0], pb[1]); ctx.stroke();
+    }});
+  };
+  for (let x = -1; x <= 4; x++) line([x, -2, 0], [x, 2, 0], "#e3ebf2", 1);
+  for (let y = -2; y <= 2; y++) line([-1, y, 0], [4, y, 0], "#e3ebf2", 1);
+  state.trace.forEach((q, i) => { if (i) line(state.trace[i - 1], q, "#d4762c", 2); });
+  for (const o of state.obstacles) cylinder(items, cam, o);
+  marker(items, cam, state.start, "#1f8a4c");
+  marker(items, cam, state.goal, "#b8860b");
   const p = state.position;
-  a.strokeStyle = "rgba(15,110,110,0.45)";
+  line([p[0], p[1], 0], p, "rgba(20,48,68,0.35)", 1);
+  const R = quatR(state.quat);
+  const arm = 0.2;
+  for (const local of [[arm, arm, 0], [arm, -arm, 0], [-arm, arm, 0], [-arm, -arm, 0]]) {
+    const tip = add(p, mulR(R, local));
+    line(p, tip, state.crashed ? "#b42318" : "#143044", 4);
+    disc(items, cam, tip, add(tip, mulR(R, [0, 0, 0.01])), 0.07, "rgba(20,48,68,0.85)");
+  }
+  const nose = add(p, mulR(R, [0.1, 0, 0.04]));
+  line(p, nose, "#0f6e6e", 3);
   for (const beam of state.radar) {
+    if (Math.abs(beam.elev) > 0.2 && beam.dist > 2.9) continue;
     const ang = state.yaw + beam.bearing;
-    const reach = beam.dist;
-    a.beginPath();
-    a.moveTo(mapX(p[0], top.width), mapY(p[1], top.height));
-    a.lineTo(mapX(p[0] + Math.cos(ang) * reach, top.width), mapY(p[1] + Math.sin(ang) * reach, top.height));
-    a.stroke();
+    const end = [
+      p[0] + Math.cos(beam.elev) * Math.cos(ang) * beam.dist,
+      p[1] + Math.cos(beam.elev) * Math.sin(ang) * beam.dist,
+      p[2] + Math.sin(beam.elev) * beam.dist,
+    ];
+    const near = beam.dist < 1.15;
+    line(p, end, near ? "rgba(180,60,40,0.85)" : "rgba(15,110,110,0.35)", near ? 2 : 1);
   }
-  if (state.trace.length > 1) {
-    a.beginPath(); b.beginPath();
-    state.trace.forEach((q, i) => {
-      const tx = mapX(q[0], top.width), ty = mapY(q[1], top.height);
-      const sx = mapX(q[0], side.width), sz = mapZ(q[2], side.height);
-      if (i === 0) { a.moveTo(tx, ty); b.moveTo(sx, sz); } else { a.lineTo(tx, ty); b.lineTo(sx, sz); }
-    });
-    a.strokeStyle = "#d4762c"; a.stroke();
-    b.strokeStyle = "#d4762c"; b.stroke();
+  items.sort((a, b) => b.z - a.z);
+  for (const item of items) item.draw();
+  ctx.fillStyle = "#5c6b7a";
+  ctx.font = (14 * (window.devicePixelRatio || 1)) + "px Microsoft YaHei";
+  ctx.fillText("拖动旋转  滚轮缩放  青线是雷达", 16, 28);
+  ctx.fillText("起点 " + state.start_z.toFixed(2) + " m    终点 " + state.goal_z.toFixed(2) + " m    障碍 " + state.obstacles.length, 16, view.height - 18);
+}
+function add(a, b) { return [a[0] + b[0], a[1] + b[1], a[2] + b[2]]; }
+function marker(items, cam, q, color) {
+  const foot = [q[0], q[1], 0], head = [q[0], q[1], q[2]];
+  const pa = project(foot, cam), pb = project(head, cam);
+  if (!pa || !pb) return;
+  items.push({z: pb[2], draw() {
+    const ctx = view.getContext("2d");
+    ctxLine(pa, pb, color, 2);
+    ctx.fillStyle = color;
+    ctx.beginPath(); ctx.arc(pb[0], pb[1], 6, 0, 7); ctx.fill();
+  }});
+}
+function ctxLine(a, b, color, width) {
+  const ctx = view.getContext("2d");
+  ctx.strokeStyle = color; ctx.lineWidth = width;
+  ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+}
+function cylinder(items, cam, o) {
+  const n = 12;
+  const ring = (z) => Array.from({length: n}, (_, i) => {
+    const t = i / n * Math.PI * 2;
+    return [o.x + Math.cos(t) * o.r, o.y + Math.sin(t) * o.r, z];
+  });
+  const bottom = ring(o.z0), top = ring(o.z1);
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n;
+    const pts = [bottom[i], bottom[j], top[j], top[i]].map((p) => project(p, cam));
+    if (pts.some((p) => !p)) continue;
+    const z = pts.reduce((s, p) => s + p[2], 0) / 4;
+    items.push({z, draw() {
+      const ctx = view.getContext("2d");
+      ctx.fillStyle = o.z1 < 1.3 ? "rgba(120,144,160,0.55)" : "rgba(70,90,110,0.72)";
+      ctx.beginPath();
+      ctx.moveTo(pts[0][0], pts[0][1]);
+      pts.slice(1).forEach((p) => ctx.lineTo(p[0], p[1]));
+      ctx.closePath(); ctx.fill();
+    }});
   }
-  mark(a, state.start, "#1f8a4c", top.width, top.height, true);
-  mark(a, state.goal, "#b8860b", top.width, top.height, true);
-  mark(b, state.start, "#1f8a4c", side.width, side.height, false);
-  mark(b, state.goal, "#b8860b", side.width, side.height, false);
-  craft(a, p, state.yaw, top.width, top.height);
-  b.fillStyle = state.crashed ? "#b42318" : "#143044";
-  b.beginPath();
-  b.arc(mapX(p[0], side.width), mapZ(p[2], side.height), 5, 0, 7);
-  b.fill();
-  a.fillStyle = "#5c6b7a"; a.font = "13px Microsoft YaHei"; a.fillText("俯视  雷达线是测距", 12, 20);
-  b.fillText("侧视  横轴 x，纵轴高度", 12, 20);
-  b.fillText("起点 " + state.start_z.toFixed(2) + " m    终点 " + state.goal_z.toFixed(2) + " m", 12, side.height - 12);
 }
-function mark(ctx, q, color, w, h, topView) {
-  ctx.fillStyle = color;
-  ctx.beginPath();
-  ctx.arc(mapX(q[0], w), topView ? mapY(q[1], h) : mapZ(q[2], h), 6, 0, 7);
-  ctx.fill();
-}
-function craft(ctx, p, yaw, w, h) {
-  const x = mapX(p[0], w), y = mapY(p[1], h);
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.rotate(-yaw);
-  ctx.fillStyle = state.crashed ? "#b42318" : "#143044";
-  ctx.beginPath();
-  ctx.moveTo(11, 0); ctx.lineTo(-8, 6); ctx.lineTo(-8, -6); ctx.closePath();
-  ctx.fill();
-  ctx.restore();
+function disc(items, cam, center, up, radius, color) {
+  const pts = [];
+  for (let i = 0; i < 8; i++) {
+    const t = i / 8 * Math.PI * 2;
+    pts.push(project(add(center, [Math.cos(t) * radius, Math.sin(t) * radius, 0]), cam));
+  }
+  if (pts.some((p) => !p)) return;
+  const z = pts.reduce((s, p) => s + p[2], 0) / pts.length;
+  items.push({z, draw() {
+    const ctx = view.getContext("2d");
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(pts[0][0], pts[0][1]);
+    pts.slice(1).forEach((p) => ctx.lineTo(p[0], p[1]));
+    ctx.closePath(); ctx.fill();
+  }});
 }
 </script>
 </body>
@@ -332,6 +443,17 @@ class Handler(BaseHTTPRequestHandler):
                 SESSION.auto = False
                 SESSION.stick[:] = 0
                 env.reset_to_start()
+            elif path == "/api/obstacles":
+                op = body.get("op")
+                if op == "clear":
+                    env.clear_obstacles()
+                elif op == "add":
+                    env.add_obstacle(str(body.get("kind", "random")))
+                elif op == "random":
+                    env.add_random(int(body.get("count", 4)))
+                else:
+                    self._send(400, "application/json", b'{"message":"op"}')
+                    return
             elif path == "/api/save":
                 RECORD.parent.mkdir(exist_ok=True)
                 payload = {
@@ -341,6 +463,7 @@ class Handler(BaseHTTPRequestHandler):
                     "goal_z": float(env.goal[2]),
                     "height_delta": float(env.goal[2] - env.start[2]),
                     "trace": env.trace,
+                    "obstacles": env.snapshot()["obstacles"],
                 }
                 RECORD.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
                 payload["path"] = str(RECORD)

@@ -18,10 +18,10 @@ from rl_aircraft.quad_hover import (
 
 def _cylinders():
     # Low pillar can be climbed over. Tall pillar has to be flown around.
-    return (
+    return [
         {"c": np.array([1.15, 0.05]), "r": 0.28, "z0": 0.0, "z1": 1.05},
         {"c": np.array([1.85, 0.62]), "r": 0.30, "z0": 0.0, "z1": 2.35},
-    )
+    ]
 
 
 class RadarAvoidEnv:
@@ -36,7 +36,9 @@ class RadarAvoidEnv:
         self.max_rate = 3.0
         self.body_radius = 0.12
         self.radar_range = 3.0
+        self._rng = np.random.default_rng()
         self.obstacles = _cylinders()
+        self.max_obstacles = 16
         self.start = np.array([0.0, 0.0, 0.55], dtype=np.float64)
         self.goal = np.array([2.7, -0.15, 1.75], dtype=np.float64)
         self.p = self.start.copy()
@@ -64,6 +66,42 @@ class RadarAvoidEnv:
     def set_points(self, start, goal):
         self.start = np.asarray(start, dtype=np.float64).copy()
         self.goal = np.asarray(goal, dtype=np.float64).copy()
+
+    def add_obstacle(self, kind="random"):
+        """Place one cylinder. ``low`` can be flown over, ``tall`` must be avoided."""
+        if len(self.obstacles) >= self.max_obstacles:
+            return False
+        if kind not in ("low", "tall"):
+            kind = "low" if self._rng.random() < 0.5 else "tall"
+        for _ in range(50):
+            center = np.array(
+                [float(self._rng.uniform(0.35, 2.45)), float(self._rng.uniform(-1.25, 1.25))]
+            )
+            radius = float(self._rng.uniform(0.16, 0.36))
+            if self._overlaps(center, radius):
+                continue
+            top = float(self._rng.uniform(0.55, 1.15) if kind == "low" else self._rng.uniform(1.55, 2.45))
+            self.obstacles.append({"c": center, "r": radius, "z0": 0.0, "z1": top})
+            return True
+        return False
+
+    def add_random(self, count=4):
+        added = 0
+        for _ in range(int(np.clip(count, 1, 8))):
+            added += int(self.add_obstacle("random"))
+        return added
+
+    def clear_obstacles(self):
+        self.obstacles.clear()
+
+    def _overlaps(self, center, radius):
+        for point in (self.p, self.start, self.goal):
+            if np.linalg.norm(point[:2] - center) < radius + 0.5:
+                return True
+        for obs in self.obstacles:
+            if np.linalg.norm(obs["c"] - center) < obs["r"] + radius + 0.1:
+                return True
+        return False
 
     def reset_to_start(self):
         self.place(self.start)
@@ -199,6 +237,7 @@ class RadarAvoidEnv:
             "position": [round(float(v), 4) for v in self.p],
             "velocity": [round(float(v), 4) for v in self.v],
             "yaw": round(self.yaw(), 4),
+            "quat": [round(float(v), 5) for v in self.q],
             "start": [round(float(v), 4) for v in self.start],
             "goal": [round(float(v), 4) for v in self.goal],
             "start_z": round(float(self.start[2]), 4),
