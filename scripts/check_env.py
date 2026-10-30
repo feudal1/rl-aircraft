@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from rl_aircraft import PillarNavEnv, QuadrotorHoverEnv
+from rl_aircraft.airframe import FRAME_COLLISION_RADIUS, MOTOR_POSITIONS, PROP_DIAMETER
 from rl_aircraft.quad_hover import _quat_from_rotvec
 from rl_aircraft.radar_avoid import (
     NAV_LIDAR_DIM,
@@ -29,6 +30,12 @@ def fail(message):
 
 
 def main():
+    diagonal = float(np.linalg.norm(MOTOR_POSITIONS[0] - MOTOR_POSITIONS[3]))
+    if abs(PROP_DIAMETER - 0.127) > 1e-9 or abs(diagonal - 0.22) > 1e-3:
+        fail(f"5-inch airframe geometry is inconsistent: prop={PROP_DIAMETER}, diagonal={diagonal}")
+    if FRAME_COLLISION_RADIUS < np.linalg.norm(MOTOR_POSITIONS[0, :2]) + PROP_DIAMETER / 2:
+        fail("collision radius does not cover the 5-inch propeller disk")
+
     env = QuadrotorHoverEnv()
     obs, info = env.reset(seed=0)
     if obs.shape != (12,):
@@ -200,7 +207,7 @@ def check_nav():
     bare.configure(
         [0.0, 0.0, 1.0],
         [3.0, 0.0, 1.0],
-        [{"c": [0.55, 0.0], "r": 0.2, "z0": 0.0, "z1": 2.0}],
+        [{"c": [0.75, 0.0], "r": 0.2, "z0": 0.0, "z1": 2.0}],
     )
     for _ in range(30):
         bare.step(np.array([1.0, 0.0, 0.0]))

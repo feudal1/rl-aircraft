@@ -22,18 +22,10 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from rl_aircraft import QuadrotorHoverEnv
+from rl_aircraft.airframe import MOTOR_POSITIONS, PROP_RADIUS
 from rl_aircraft.quad_hover import _quat_to_R
 
-ARM = 0.16
 GOAL = np.array([0.0, 0.0, 1.0])
-ROTORS = np.array(
-    [
-        [ARM, ARM, 0.0],
-        [ARM, -ARM, 0.0],
-        [-ARM, ARM, 0.0],
-        [-ARM, -ARM, 0.0],
-    ]
-)
 ROTOR_COLORS = ("#e85d04", "#e85d04", "#457b9d", "#457b9d")
 
 
@@ -139,10 +131,18 @@ def make_figure(trace, seed: int):
     shadow, = ax.plot([], [], [], color="#9aa0a6", lw=0.8)
     diag_a, = ax.plot([], [], [], color="#243040", lw=2.8, solid_capstyle="round")
     diag_b, = ax.plot([], [], [], color="#243040", lw=2.8, solid_capstyle="round")
+    body_a, = ax.plot([], [], [], color="#59636e", lw=6.0, solid_capstyle="round")
+    body_b, = ax.plot([], [], [], color="#59636e", lw=6.0, solid_capstyle="round")
+    deck_a, = ax.plot([], [], [], color="#34434e", lw=3.0)
+    deck_b, = ax.plot([], [], [], color="#34434e", lw=3.0)
+    battery_a, = ax.plot([], [], [], color="#d1a44a", lw=5.0)
+    battery_b, = ax.plot([], [], [], color="#d1a44a", lw=5.0)
+    stereo, = ax.plot([], [], [], "o", color="#101820", ms=3)
     thrust, = ax.plot([], [], [], color="#2a9d8f", lw=2.0)
     rotors = [
         ax.plot([], [], [], "o", color=color, ms=7)[0] for color in ROTOR_COLORS
     ]
+    propellers = [ax.plot([], [], [], color="#8c969f", lw=1.0)[0] for _ in range(4)]
     n = _play_length(trace["crashed"])
     positions = trace["position"]
     quaternions = trace["quaternion"]
@@ -150,14 +150,52 @@ def make_figure(trace, seed: int):
     def update(frame):
         position = positions[frame]
         rotation = _quat_to_R(quaternions[frame])
-        world = position + (rotation @ ROTORS.T).T
-        _set_line(diag_a, (world[0], world[2]))
-        _set_line(diag_b, (world[1], world[3]))
+        world = position + (rotation @ MOTOR_POSITIONS.T).T
+        _set_line(diag_a, (world[0], world[3]))
+        _set_line(diag_b, (world[1], world[2]))
+        center = position + rotation @ np.array([0.0, 0.0, 0.025])
+        _set_line(
+            body_a,
+            (center + rotation @ np.array([-0.045, 0, 0]), center + rotation @ np.array([0.045, 0, 0])),
+        )
+        _set_line(
+            body_b,
+            (center + rotation @ np.array([0, -0.045, 0]), center + rotation @ np.array([0, 0.045, 0])),
+        )
+        deck = position + rotation @ np.array([-0.025, 0.0, 0.065])
+        _set_line(
+            deck_a,
+            (deck + rotation @ np.array([-0.025, -0.025, 0]), deck + rotation @ np.array([0.025, -0.025, 0])),
+        )
+        _set_line(
+            deck_b,
+            (deck + rotation @ np.array([-0.025, 0.025, 0]), deck + rotation @ np.array([0.025, 0.025, 0])),
+        )
+        battery = position + rotation @ np.array([-0.025, 0.0, 0.105])
+        _set_line(
+            battery_a,
+            (battery + rotation @ np.array([-0.045, -0.025, 0]), battery + rotation @ np.array([0.045, -0.025, 0])),
+        )
+        _set_line(
+            battery_b,
+            (battery + rotation @ np.array([-0.045, 0.025, 0]), battery + rotation @ np.array([0.045, 0.025, 0])),
+        )
+        camera = position + rotation @ np.array([0.105, 0.0, 0.055])
+        lenses = np.stack([camera + rotation @ np.array([0.0, y, 0.0]) for y in (-0.018, 0.018)])
+        stereo.set_data(lenses[:, 0], lenses[:, 1])
+        stereo.set_3d_properties(lenses[:, 2])
         _set_line(thrust, (position, position + rotation @ np.array([0.0, 0.0, 0.28])))
         _set_line(trail, positions[: frame + 1])
         _set_line(shadow, (np.array([position[0], position[1], 0.0]), position))
         for artist, point in zip(rotors, world):
             _set_line(artist, point.reshape(1, 3))
+        circle = np.linspace(0, 2 * np.pi, 25)
+        for artist, motor in zip(propellers, world):
+            local_ring = np.vstack(
+                (PROP_RADIUS * np.cos(circle), PROP_RADIUS * np.sin(circle), np.zeros_like(circle))
+            )
+            ring = motor + (rotation @ local_ring).T
+            _set_line(artist, ring)
         crashed = bool(trace["crashed"][frame])
         color = "#d00000" if crashed else "#243040"
         diag_a.set_color(color)
@@ -168,7 +206,10 @@ def make_figure(trace, seed: int):
             f"距离 {trace['distance'][frame]:.2f} m   {state}\n"
             f"回报 {trace['return']:.1f}    虚线圈为验收半径 0.5 m"
         )
-        return (trail, shadow, diag_a, diag_b, thrust, *rotors)
+        return (
+            trail, shadow, diag_a, diag_b, body_a, body_b, deck_a, deck_b,
+            battery_a, battery_b, stereo, thrust, *rotors, *propellers,
+        )
 
     update(0)
     fig.tight_layout()

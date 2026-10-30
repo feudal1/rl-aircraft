@@ -14,6 +14,7 @@ from rl_aircraft.quad_hover import (
     _quat_normalize,
     _quat_to_R,
 )
+from rl_aircraft.airframe import FRAME_COLLISION_RADIUS
 
 # Goal-frame radar for the navigation policy. The teach page keeps the
 # 18-beam body radar below; this grid is separate.
@@ -82,7 +83,7 @@ class RadarAvoidEnv:
         self.dt = 0.02
         self.tau = 0.12
         self.max_rate = 3.0
-        self.body_radius = 0.12
+        self.body_radius = FRAME_COLLISION_RADIUS
         self.radar_range = 3.0
         self.radar_mount = np.array([0.22, 0.0, 0.035], dtype=np.float64)
         self._rng = np.random.default_rng()

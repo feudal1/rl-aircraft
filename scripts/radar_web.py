@@ -270,17 +270,36 @@ function draw() {
   const p = state.position;
   line([p[0], p[1], 0], p, "rgba(20,48,68,0.35)", 1);
   const R = quatR(state.quat);
-  const arm = 0.2;
-  for (const local of [[arm, arm, 0], [arm, -arm, 0], [-arm, arm, 0], [-arm, -arm, 0]]) {
+  const arm = 0.078; // 220 mm diagonal motor spacing
+  const propRadius = 0.0635; // 5 inch propeller
+  const motors = [[arm, arm, 0], [arm, -arm, 0], [-arm, arm, 0], [-arm, -arm, 0]];
+  for (const local of motors) {
     const tip = add(p, mulR(R, local));
-    line(p, tip, state.crashed ? "#b42318" : "#143044", 4);
-    disc(items, cam, tip, add(tip, mulR(R, [0, 0, 0.01])), 0.07, "rgba(20,48,68,0.85)");
+    line(p, tip, state.crashed ? "#b42318" : "#202b34", 4);
+    disc(items, cam, tip, add(tip, mulR(R, [0, 0, 0.01])), 0.011, "#4b5963");
+    const ring = Array.from({length: 17}, (_, i) => {
+      const a = i / 16 * Math.PI * 2;
+      return add(tip, mulR(R, [Math.cos(a) * propRadius, Math.sin(a) * propRadius, 0.008]));
+    });
+    for (let i = 1; i < ring.length; i++) line(ring[i - 1], ring[i], "rgba(43,61,72,0.58)", 1);
   }
-  const nose = add(p, mulR(R, [0.1, 0, 0.04]));
-  line(p, nose, "#0f6e6e", 3);
+  const center = add(p, mulR(R, [0, 0, 0.025]));
+  line(add(center, mulR(R, [-0.045, 0, 0])), add(center, mulR(R, [0.045, 0, 0])), "#66737c", 8);
+  line(add(center, mulR(R, [0, -0.045, 0])), add(center, mulR(R, [0, 0.045, 0])), "#66737c", 8);
+  const deck = add(p, mulR(R, [-0.025, 0, 0.065]));
+  line(add(deck, mulR(R, [-0.025, -0.025, 0])), add(deck, mulR(R, [0.025, -0.025, 0])), "#253943", 5);
+  line(add(deck, mulR(R, [-0.025, 0.025, 0])), add(deck, mulR(R, [0.025, 0.025, 0])), "#253943", 5);
+  const battery = add(p, mulR(R, [-0.025, 0, 0.105]));
+  line(add(battery, mulR(R, [-0.045, -0.025, 0])), add(battery, mulR(R, [0.045, -0.025, 0])), "#d1a44a", 7);
+  line(add(battery, mulR(R, [-0.045, 0.025, 0])), add(battery, mulR(R, [0.045, 0.025, 0])), "#d1a44a", 7);
+  const cameraCenter = add(p, mulR(R, [0.105, 0, 0.055]));
+  for (const y of [-0.018, 0.018]) {
+    const lens = add(cameraCenter, mulR(R, [0, y, 0]));
+    disc(items, cam, lens, add(lens, mulR(R, [0, 0, 0.01])), 0.009, "#111820");
+  }
   const radarOrigin = state.radar_origin;
   const radarMount = add(p, mulR(R, [0.22, 0, 0.035]));
-  line(nose, radarMount, "#0f6e6e", 2);
+  line(cameraCenter, radarMount, "#0f6e6e", 2);
   disc(items, cam, radarOrigin, add(radarOrigin, mulR(R, [0, 0, 0.01])), 0.045, "#d14c35");
   for (const beam of state.radar) {
     if (Math.abs(beam.elev) > 0.2 && beam.dist > 2.9) continue;
