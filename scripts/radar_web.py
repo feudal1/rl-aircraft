@@ -278,22 +278,21 @@ function draw() {
   }
   const nose = add(p, mulR(R, [0.1, 0, 0.04]));
   line(p, nose, "#0f6e6e", 3);
+  const radarOrigin = state.radar_origin;
+  const radarMount = add(p, mulR(R, [0.22, 0, 0.035]));
+  line(nose, radarMount, "#0f6e6e", 2);
+  disc(items, cam, radarOrigin, add(radarOrigin, mulR(R, [0, 0, 0.01])), 0.045, "#d14c35");
   for (const beam of state.radar) {
     if (Math.abs(beam.elev) > 0.2 && beam.dist > 2.9) continue;
-    const ang = state.yaw + beam.bearing;
-    const end = [
-      p[0] + Math.cos(beam.elev) * Math.cos(ang) * beam.dist,
-      p[1] + Math.cos(beam.elev) * Math.sin(ang) * beam.dist,
-      p[2] + Math.sin(beam.elev) * beam.dist,
-    ];
+    const end = radarOrigin.map((v, i) => v + beam.dir[i] * beam.dist);
     const near = beam.dist < 1.15;
-    line(p, end, near ? "rgba(180,60,40,0.85)" : "rgba(15,110,110,0.35)", near ? 2 : 1);
+    line(radarOrigin, end, near ? "rgba(180,60,40,0.85)" : "rgba(15,110,110,0.35)", near ? 2 : 1);
   }
   items.sort((a, b) => b.z - a.z);
   for (const item of items) item.draw();
   ctx.fillStyle = "#5c6b7a";
   ctx.font = (14 * (window.devicePixelRatio || 1)) + "px Microsoft YaHei";
-  ctx.fillText("拖动旋转  滚轮缩放  青线是雷达", 16, 28);
+  ctx.fillText("拖动旋转  滚轮缩放  机鼻红点是雷达，青线是扫描束", 16, 28);
   ctx.fillText("起点 " + state.start_z.toFixed(2) + " m    终点 " + state.goal_z.toFixed(2) + " m    障碍 " + state.obstacles.length, 16, view.height - 18);
 }
 function add(a, b) { return [a[0] + b[0], a[1] + b[1], a[2] + b[2]]; }

@@ -84,6 +84,7 @@ class RadarAvoidEnv:
         self.max_rate = 3.0
         self.body_radius = 0.12
         self.radar_range = 3.0
+        self.radar_mount = np.array([0.22, 0.0, 0.035], dtype=np.float64)
         self._rng = np.random.default_rng()
         self.obstacles = _cylinders()
         self.max_obstacles = 16
@@ -198,17 +199,16 @@ class RadarAvoidEnv:
         return float(np.arctan2(forward[1], forward[0]))
 
     def radar(self):
-        """Body-frame beams. Each hit is distance in meters and a world direction."""
-        yaw = self.yaw()
+        """Body-mounted beams. Each hit is distance in meters and a world direction."""
         specs = []
         for i in range(12):
-            specs.append((yaw + i * np.pi / 6, 0.0))
+            specs.append((i * np.pi / 6, 0.0))
         for i in range(5):
-            specs.append((yaw + (i - 2) * np.pi / 6, 0.45))
-        specs.append((yaw, -0.55))
+            specs.append(((i - 2) * np.pi / 6, 0.45))
+        specs.append((0.0, -0.55))
         bearings = np.array([b for b, _ in specs], dtype=np.float64)
         elevs = np.array([e for _, e in specs], dtype=np.float64)
-        directions = np.stack(
+        body_directions = np.stack(
             [
                 np.cos(elevs) * np.cos(bearings),
                 np.cos(elevs) * np.sin(bearings),
@@ -216,12 +216,15 @@ class RadarAvoidEnv:
             ],
             axis=1,
         )
-        dists = self._ranges(directions, self.radar_range)
+        rotation = _quat_to_R(self.q)
+        origin = self.p + rotation @ self.radar_mount
+        directions = body_directions @ rotation.T
+        dists = self._ranges(directions, self.radar_range, origin=origin)
         beams = []
         for (bearing, elev), direction, dist in zip(specs, directions, dists):
             beams.append(
                 {
-                    "bearing": float(bearing - yaw),
+                    "bearing": float(bearing),
                     "elev": float(elev),
                     "dist": float(dist),
                     "dir": direction.tolist(),
@@ -346,7 +349,7 @@ class RadarAvoidEnv:
                 best = gap
         return float(best)
 
-    def _ranges(self, directions, limit):
+    def _ranges(self, directions, limit, origin=None):
         """Distance along each world ray. Hits include pillar walls, caps, and the ground."""
         dirs = np.asarray(directions, dtype=np.float64).reshape(-1, 3)
         n = len(dirs)
@@ -354,7 +357,8 @@ class RadarAvoidEnv:
         dx = dirs[:, 0]
         dy = dirs[:, 1]
         dz = dirs[:, 2]
-        ox, oy, oz = float(self.p[0]), float(self.p[1]), float(self.p[2])
+        ray_origin = self.p if origin is None else np.asarray(origin, dtype=np.float64)
+        ox, oy, oz = (float(v) for v in ray_origin)
         ground = dz < -1e-6
         t_ground = np.full(n, np.inf)
         t_ground[ground] = -oz / dz[ground]
@@ -448,6 +452,8 @@ class RadarAvoidEnv:
     def snapshot(self):
         beams = self.radar()
         nearest = min(b["dist"] for b in beams)
+        rotation = _quat_to_R(self.q)
+        radar_origin = self.p + rotation @ self.radar_mount
         return {
             "position": [round(float(v), 4) for v in self.p],
             "velocity": [round(float(v), 4) for v in self.v],
@@ -461,8 +467,14 @@ class RadarAvoidEnv:
             "distance": round(float(np.linalg.norm(self.p - self.goal)), 4),
             "crashed": self.crashed,
             "nearest": round(float(nearest), 4),
+            "radar_origin": [round(float(v), 4) for v in radar_origin],
             "radar": [
-                {"bearing": round(b["bearing"], 4), "elev": round(b["elev"], 4), "dist": round(b["dist"], 4)}
+                {
+                    "bearing": round(b["bearing"], 4),
+                    "elev": round(b["elev"], 4),
+                    "dist": round(b["dist"], 4),
+                    "dir": [round(float(v), 5) for v in b["dir"]],
+                }
                 for b in beams
             ],
             "obstacles": [

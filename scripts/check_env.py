@@ -111,6 +111,19 @@ def check_nav():
     if abs(cap - 1.0) > 1e-3:
         fail(f"cap range {cap:.3f}")
 
+    sim.clear_obstacles()
+    sim.obstacles.append({"c": np.array([1.0, 0.0]), "r": 0.25, "z0": 0.0, "z1": 2.0})
+    sim.place([0.0, 0.0, 1.0])
+    forward_beam = sim.radar()[0]
+    if abs(forward_beam["dist"] - 0.53) > 1e-3:
+        fail(f"nose radar range {forward_beam['dist']:.3f}")
+    if not np.allclose(sim.snapshot()["radar_origin"], [0.22, 0.0, 1.035], atol=1e-4):
+        fail("radar origin is not mounted on the nose")
+    sim.q = _quat_from_rotvec(np.array([0.0, np.pi / 2.0, 0.0]))
+    pitched = sim.radar()[0]
+    if not np.allclose(pitched["dir"], [0.0, 0.0, -1.0], atol=1e-6):
+        fail(f"radar beam did not follow aircraft pitch: {pitched['dir']}")
+
     nav = PillarNavEnv()
     obs, _ = nav.configure([0.0, 0.0, 1.0], [3.0, 2.0, 1.4], [])
     if obs.shape != (NAV_OBS_DIM,):
